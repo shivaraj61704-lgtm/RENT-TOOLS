@@ -173,343 +173,98 @@ footer{text-align:center;color:var(--muted);padding:30px 15px}
  </div>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
-const KEY="renttools_v1";
-const ADMIN_PIN="1234"; // Demo only. Not secure for a public website.
+const SUPABASE_URL="https://hpoabpkjzepnukkgrrqy.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY="sb_publishable_YLWo5xQaJN1pVSfOVXNH6Q_CSbB2lsC";
+const supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
 const WHATSAPP_NUMBER=""; // Add your business WhatsApp number with country code.
 
 let language="en";
 let currentTab="bookings";
-let data=loadData();
+let data={tools:[],bookings:[]};
+let adminSession=null;
 
-function initialData(){
- return {
-  tools:[
-   {id:1,name:"Projector",kn:"ಪ್ರೊಜೆಕ್ಟರ್",category:"Education",
-    price:650,deposit:3000,stock:1,icon:"📽️",description:"Projector for classes and presentations",active:true},
-   {id:2,name:"Speaker + Microphone",kn:"ಸ್ಪೀಕರ್ + ಮೈಕ್ರೊಫೋನ್",category:"Event",
-    price:500,deposit:2000,stock:2,icon:"🔊",description:"Audio equipment for small events",active:true},
-   {id:3,name:"Whiteboard",kn:"ವೈಟ್‌ಬೋರ್ಡ್",category:"Education",
-    price:120,deposit:400,stock:2,icon:"📋",description:"Portable whiteboard",active:true},
-   {id:4,name:"Folding Table",kn:"ಮಡಚುವ ಟೇಬಲ್",category:"Event",
-    price:80,deposit:300,stock:5,icon:"🪑",description:"Portable folding table",active:true}
-  ],
-  bookings:[]
- };
-}
-function loadData(){
- const defaults=initialData();
- try{
-  const saved=localStorage.getItem(KEY);
-  if(!saved)return defaults;
-  const parsed=JSON.parse(saved);
-  if(!parsed||!Array.isArray(parsed.tools)||!Array.isArray(parsed.bookings))return defaults;
-  if(parsed.tools.length===0)parsed.tools=defaults.tools;
-  parsed.tools=parsed.tools.map(tool=>({...tool,active:tool.active!==false}));
-  return parsed;
- }catch(error){
-  console.warn("Could not load saved RENT-TOOLS data:",error);
-  return defaults;
- }
-}
-function save(){
- try{
-  localStorage.setItem(KEY,JSON.stringify(data));
-  return true;
- }catch(error){
-  console.error("Could not save RENT-TOOLS data:",error);
-  alert("This browser could not save the changes. Check browser storage settings.");
-  return false;
- }
-}
-function t(en,kn){return language==="kn"?kn:en}
-function toggleLanguage(){
- language=language==="en"?"kn":"en";
- document.getElementById("langBtn").textContent=language==="en"?"ಕನ್ನಡ":"English";
- document.querySelectorAll("[data-en]").forEach(el=>{
-  el.textContent=el.dataset[language];
- });
+function safe(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);}
+function attr(value){return safe(value)}
+function today(){return new Date().toISOString().slice(0,10)}
+function dateDays(start,end){const a=new Date(start+'T00:00:00'),b=new Date(end+'T00:00:00');return Math.max(1,Math.round((b-a)/86400000)+1)}
+function mapEquipment(row){return {id:row.id,name:row.name,kn:row.name,category:row.description||"General",price:Number(row.price_per_day||0),deposit:Number(row.deposit||0),stock:Number(row.stock||0),icon:"🧰",description:row.description||"",active:row.active!==false,image_url:row.image_url||""}}
+function mapBooking(row){const start=row.start_date;const end=row.end_date;return {id:row.id,toolId:row.equipment_id,toolName:row.equipment?.name||"Equipment",name:row.customer_name,phone:row.phone,start,days:dateDays(start,end),notes:row.notes||"",rental:Number(row.total_amount||0),deposit:Number(row.deposit_amount||0),status:String(row.status||"pending").replace(/^./,c=>c.toUpperCase()),depositStatus:"Not collected",created:row.created_at}}
+async function loadRemote(){
+ const {data:items,error}=await supabaseClient.from("equipment").select("*").eq("active",true).order("created_at",{ascending:true});
+ if(error)throw error;
+ data.tools=(items||[]).map(mapEquipment);
  renderTools();
- if(!document.getElementById("adminPage").classList.contains("hidden"))renderAdmin();
 }
-function showCustomer(){
- document.getElementById("customerPage").classList.remove("hidden");
- document.getElementById("adminPage").classList.add("hidden");
+async function loadAdminData(){
+ const [{data:items,error:e1},{data:rows,error:e2}]=await Promise.all([
+  supabaseClient.from("equipment").select("*").order("created_at",{ascending:true}),
+  supabaseClient.from("bookings").select("*, equipment(name)").order("created_at",{ascending:false})
+ ]);
+ if(e1)throw e1;if(e2)throw e2;
+ data.tools=(items||[]).map(mapEquipment);
+ data.bookings=(rows||[]).map(mapBooking);
 }
-function showAdmin(){
- const pin=prompt("Enter demo admin PIN:");
- if(pin!==ADMIN_PIN){alert("Incorrect PIN");return}
- document.getElementById("customerPage").classList.add("hidden");
- document.getElementById("adminPage").classList.remove("hidden");
- renderAdmin();
-}
-function renderTools(){
- const q=(document.getElementById("search").value||"").toLowerCase();
- const tools=data.tools.filter(x=>x.active&&
-  (x.name+" "+x.kn+" "+x.category).toLowerCase().includes(q));
- document.getElementById("toolCount").textContent=tools.length+" tools";
- document.getElementById("toolGrid").innerHTML=tools.map(x=>`
-  <article class="card">
-   <div class="tool-image">${safe(x.icon)}</div>
-   <div class="tool-body">
-    <span class="tag">${safe(x.category)}</span>
-    <h3>${safe(language==="kn"?x.kn:x.name)}</h3>
-    <p class="muted">${safe(x.description)}</p>
-    <div class="price">₹${x.price} <small>/ day</small></div>
-    <p class="muted">Security deposit: ₹${x.deposit}</p>
-    <button class="btn primary" style="width:100%" onclick="openBooking(${x.id})">
-     ${t("Request booking","ಬುಕಿಂಗ್ ವಿನಂತಿಸಿ")}
-    </button>
-   </div>
-  </article>`).join("")||"<p>No tools found.</p>";
-}
-function openBooking(id){
- const x=data.tools.find(a=>a.id===id);
- document.getElementById("modalContent").innerHTML=`
-  <h2>${safe(x.name)}</h2>
-  <p class="muted">₹${x.price}/day · Deposit ₹${x.deposit}</p>
-  <form onsubmit="submitBooking(event,${x.id})">
-   <label>Your full name</label><input name="name" required maxlength="80">
-   <label>Mobile number</label><input name="phone" required inputmode="tel" pattern="[0-9]{10}" placeholder="10 digit number">
-   <label>Rental start date</label><input name="start" type="date" required min="${today()}">
-   <label>Number of days</label><input name="days" type="number" min="1" max="30" value="1" required>
-   <label>Pickup / delivery notes</label><textarea name="notes" maxlength="300"></textarea>
-   <div class="notice">This is a booking request, not a confirmed reservation. The business must confirm availability and final charges.</div>
-   <button class="btn primary" style="width:100%;margin-top:15px">Submit request</button>
-  </form>`;
+function showCustomer(){document.getElementById("customerPage").classList.remove("hidden");document.getElementById("adminPage").classList.add("hidden");}
+async function showAdmin(){
+ document.getElementById("modalContent").innerHTML=`<h2>Admin login</h2><form onsubmit="adminLogin(event)"><label>Admin email</label><input name="email" type="email" required autocomplete="username"><label>Password</label><input name="password" type="password" required autocomplete="current-password"><button class="btn primary" style="width:100%">Sign in</button></form><p class="muted">Use the admin account created in Supabase Authentication.</p>`;
  openModal();
 }
-function submitBooking(e,id){
- e.preventDefault();
- const f=new FormData(e.target);
- const x=data.tools.find(a=>a.id===id);
- const days=Number(f.get("days"));
- const booking={
-  id:"RT"+Date.now(),toolId:id,toolName:x.name,
-  name:f.get("name").trim(),phone:f.get("phone").trim(),
-  start:f.get("start"),days,notes:f.get("notes"),
-  rental:days*x.price,deposit:x.deposit,
-  status:"Pending",depositStatus:"Not collected",
-  created:new Date().toISOString()
- };
- data.bookings.unshift(booking);save();closeModal();
- alert("Booking request submitted! The team will contact you to confirm.");
+async function adminLogin(e){
+ e.preventDefault();const f=new FormData(e.target);
+ const {data:result,error}=await supabaseClient.auth.signInWithPassword({email:String(f.get("email")).trim(),password:String(f.get("password"))});
+ if(error){alert("Login failed: "+error.message);return;}
+ const role=result.user?.app_metadata?.role;
+ if(role!=="rent_tools_admin"){await supabaseClient.auth.signOut();alert("This account does not have the RENT-TOOLS admin role.");return;}
+ adminSession=result.session;closeModal();
+ try{await loadAdminData();document.getElementById("customerPage").classList.add("hidden");document.getElementById("adminPage").classList.remove("hidden");renderAdmin();}
+ catch(err){alert("Could not load admin data: "+err.message);}
+}
+async function adminLogout(){await supabaseClient.auth.signOut();adminSession=null;showCustomer();}
+function renderTools(){
+ const q=(document.getElementById("search").value||"").toLowerCase();
+ const tools=data.tools.filter(x=>x.active&&(x.name+" "+x.kn+" "+x.category).toLowerCase().includes(q));
+ document.getElementById("toolCount").textContent=tools.length+" tools";
+ document.getElementById("toolGrid").innerHTML=tools.map(x=>`<article class="card"><div class="tool-image">${safe(x.icon)}</div><div class="tool-body"><span class="tag">${safe(x.category)}</span><h3>${safe(language==="kn"?x.kn:x.name)}</h3><p class="muted">${safe(x.description)}</p><div class="price">₹${x.price} <small>/ day</small></div><p class="muted">Security deposit: ₹${x.deposit}</p><button class="btn primary" style="width:100%" onclick="openBooking('${safe(x.id)}')">${t("Request booking","ಬುಕಿಂಗ್ ವಿನಂತಿಸಿ")}</button></div></article>`).join("")||"<p>No tools found.</p>";
+}
+function openBooking(id){
+ const x=data.tools.find(a=>String(a.id)===String(id));if(!x)return;
+ document.getElementById("modalContent").innerHTML=`<h2>${safe(x.name)}</h2><p class="muted">₹${x.price}/day · Deposit ₹${x.deposit}</p><form onsubmit="submitBooking(event,'${safe(x.id)}')"><label>Your full name</label><input name="name" required maxlength="80"><label>Mobile number</label><input name="phone" required inputmode="numeric" pattern="[0-9]{10}" maxlength="10" placeholder="10 digit number"><label>Rental start date</label><input name="start" type="date" required min="${today()}"><label>Rental end date</label><input name="end" type="date" required min="${today()}"><label>Quantity</label><input name="quantity" type="number" min="1" max="${Math.max(1,x.stock)}" value="1" required><label>Pickup / delivery notes</label><textarea name="notes" maxlength="300"></textarea><div class="notice">This is only a booking request, not a confirmed reservation. Availability, price and deposit must be checked by the RENT-TOOLS team before confirmation. Please do not pay until you receive confirmation.</div><button class="btn primary" style="width:100%;margin-top:15px">Submit request</button></form>`;openModal();
+}
+async function submitBooking(e,id){
+ e.preventDefault();const f=new FormData(e.target);const x=data.tools.find(a=>String(a.id)===String(id));if(!x)return;
+ const start=String(f.get("start")),end=String(f.get("end")),quantity=Number(f.get("quantity"));
+ if(end<start||start<today()||!Number.isInteger(quantity)||quantity<1||quantity>x.stock){alert("Please check the dates and quantity.");return;}
+ const days=dateDays(start,end);
+ // Amounts are estimates from the public page. Admin must verify availability and charges before approval.
+ const payload={equipment_id:x.id,customer_name:String(f.get("name")).trim(),phone:String(f.get("phone")).trim(),quantity,start_date:start,end_date:end,total_amount:days*quantity*x.price,deposit_amount:quantity*x.deposit,status:"pending",notes:String(f.get("notes")||"").trim()};
+ const {error}=await supabaseClient.from("bookings").insert(payload);
+ if(error){alert("Could not submit request: "+error.message);return;}
+ closeModal();alert("Booking request submitted. The team must confirm availability and final charges.");
 }
 function openModal(){document.getElementById("modal").classList.remove("hidden")}
 function closeModal(){document.getElementById("modal").classList.add("hidden")}
-function today(){return new Date().toISOString().slice(0,10)}
-function renderAdmin(){
- const b=data.bookings;
- const pending=b.filter(x=>x.status==="Pending").length;
- const active=b.filter(x=>x.status==="Approved"||x.status==="Rented").length;
- const returned=b.filter(x=>x.status==="Returned").length;
- document.getElementById("stats").innerHTML=`
- <div class="stat"><strong>${data.tools.length}</strong><span>Total tools</span></div>
- <div class="stat"><strong>${pending}</strong><span>Pending requests</span></div>
- <div class="stat"><strong>${active}</strong><span>Active rentals</span></div>
- <div class="stat"><strong>${returned}</strong><span>Returned</span></div>`;
- adminTab(currentTab);
-}
-function adminTab(tab,button){
- currentTab=tab;
- document.querySelectorAll(".tab").forEach(x=>x.classList.remove("active"));
- if(button)button.classList.add("active");
- else document.querySelectorAll(".tab").forEach((x,i)=>{
-  if(["bookings","inventory","returns"][i]===tab)x.classList.add("active")
- });
- const el=document.getElementById("adminContent");
- if(tab==="inventory")renderInventory(el);
- else if(tab==="returns")renderReturns(el);
- else renderBookings(el);
-}
-function renderBookings(el){
- el.innerHTML=`<div class="panel">
- <h3>Booking requests</h3>
- <div class="table-wrap"><table><thead><tr>
- <th>Customer</th><th>Tool</th><th>Rental</th><th>Deposit</th><th>Status</th><th>Actions</th>
- </tr></thead><tbody>${data.bookings.map(b=>`
- <tr><td>${safe(b.name)}<br><small>${safe(b.phone)}</small></td>
- <td>${safe(b.toolName)}<br><small>${safe(b.start)} · ${b.days} day(s)</small></td>
- <td>₹${b.rental}</td><td>₹${b.deposit}<br><small>${safe(b.depositStatus)}</small></td>
- <td><span class="status">${safe(b.status)}</span></td>
- <td><div class="actions">
- <button class="btn secondary" onclick="approve('${b.id}')">Approve</button>
- <button class="btn outline" onclick="deposit('${b.id}')">Deposit</button>
- <button class="btn outline" onclick="agreement('${b.id}')">Agreement</button>
- <button class="btn danger" onclick="cancelBooking('${b.id}')">Cancel</button>
- </div></td></tr>`).join("")||"<tr><td colspan='6'>No bookings yet.</td></tr>"}
- </tbody></table></div></div>`;
-}
-function approve(id){
- const b=data.bookings.find(x=>x.id===id);
- if(!b)return;
- b.status="Approved";save();renderAdmin();
-}
-function deposit(id){
- const b=data.bookings.find(x=>x.id===id);
- if(!b)return;
- const action=prompt("Enter deposit status: Collected / Refunded / Not collected",b.depositStatus);
- if(["Collected","Refunded","Not collected"].includes(action)){
-  b.depositStatus=action;save();renderAdmin()
- }else if(action!==null)alert("Use one of the listed statuses.");
-}
-function cancelBooking(id){
- if(!confirm("Cancel this booking request?"))return;
- const b=data.bookings.find(x=>x.id===id);
- if(b){b.status="Cancelled";save();renderAdmin()}
-}
-function renderInventory(el){
- el.innerHTML=`<div class="panel">
- <div class="section-title"><h3>Tool inventory</h3>
- <button class="btn primary" onclick="editTool()">+ Add tool</button></div>
- <div class="table-wrap"><table><thead><tr>
- <th>Tool</th><th>Category</th><th>Per day</th><th>Deposit</th><th>Stock</th><th>Actions</th>
- </tr></thead><tbody>${data.tools.map(x=>`<tr>
- <td>${safe(x.icon)} ${safe(x.name)}</td><td>${safe(x.category)}</td>
- <td>₹${x.price}</td><td>₹${x.deposit}</td><td>${x.stock}</td>
- <td><div class="actions">
- <button class="btn secondary" onclick="editTool(${x.id})">Edit</button>
- <button class="btn danger" onclick="deleteTool(${x.id})">Delete</button>
- </div></td></tr>`).join("")}</tbody></table></div></div>`;
-}
-function editTool(id){
- const x=data.tools.find(a=>a.id===id)||{name:"",kn:"",category:"General",price:0,deposit:0,stock:1,icon:"🧰",description:"",active:true};
- document.getElementById("modalContent").innerHTML=`
- <h2>${id?"Edit tool":"Add a tool"}</h2>
- <form onsubmit="saveTool(event,${id||0})">
- <label>Tool name (English)</label><input name="name" required value="${attr(x.name)}">
- <label>Tool name (Kannada)</label><input name="kn" value="${attr(x.kn)}">
- <div class="form-grid">
- <div><label>Category</label><input name="category" required value="${attr(x.category)}"></div>
- <div><label>Icon / Emoji</label><input name="icon" value="${attr(x.icon)}"></div>
- <div><label>Daily rental (₹)</label><input name="price" type="number" min="0" required value="${x.price}"></div>
- <div><label>Deposit (₹)</label><input name="deposit" type="number" min="0" required value="${x.deposit}"></div>
- <div><label>Quantity</label><input name="stock" type="number" min="0" required value="${x.stock}"></div>
- </div>
- <label>Description</label><textarea name="description">${safe(x.description)}</textarea>
- <button class="btn primary" style="width:100%">Save tool</button></form>`;
- openModal();
-}
-function saveTool(e,id){
- e.preventDefault();const f=new FormData(e.target);
- const x={id:id||Date.now(),name:f.get("name").trim(),kn:f.get("kn").trim(),
- category:f.get("category").trim(),icon:f.get("icon").trim(),
- price:Number(f.get("price")),deposit:Number(f.get("deposit")),
- stock:Number(f.get("stock")),description:f.get("description").trim(),active:true};
- if(id)data.tools=data.tools.map(a=>a.id===id?x:a);
- else data.tools.push(x);
- save();closeModal();renderAdmin();renderTools();
-}
-function deleteTool(id){
- if(!confirm("Remove this tool from the catalogue?"))return;
- data.tools=data.tools.map(x=>x.id===id?{...x,active:false}:x);
- save();renderAdmin();renderTools();
-}
-function renderReturns(el){
- const list=data.bookings.filter(b=>["Approved","Rented","Returned"].includes(b.status));
- el.innerHTML=`<div class="panel"><h3>Rental and return management</h3>
- <div class="table-wrap"><table><thead><tr>
- <th>Booking</th><th>Customer</th><th>Status</th><th>Deposit</th><th>Action</th>
- </tr></thead><tbody>${list.map(b=>`<tr>
- <td>${safe(b.id)}<br>${safe(b.toolName)}</td><td>${safe(b.name)}</td>
- <td>${safe(b.status)}</td><td>${safe(b.depositStatus)}</td>
- <td><div class="actions">
- <button class="btn secondary" onclick="markRented('${b.id}')">Picked up</button>
- <button class="btn primary" onclick="markReturned('${b.id}')">Returned</button>
- </div></td></tr>`).join("")||"<tr><td colspan='5'>No active rentals.</td></tr>"}
- </tbody></table></div></div>`;
-}
-function markRented(id){
- const b=data.bookings.find(x=>x.id===id);
- if(b){b.status="Rented";save();renderAdmin()}
-}
-function markReturned(id){
- const b=data.bookings.find(x=>x.id===id);
- if(!b)return;
- if(!confirm("Confirm that the tool has been physically inspected and returned?"))return;
- b.status="Returned";b.returnedAt=new Date().toISOString();
- save();renderAdmin();
-}
-
-function agreement(id){
- const b=data.bookings.find(x=>x.id===id);
- if(!b)return;
-
- const win=window.open("","_blank");
- if(!win){
-  alert("Allow pop-ups to print the agreement.");
-  return;
- }
-
- win.document.write(`<!DOCTYPE html>
- <html>
- <head>
- <title>RENT-TOOLS Rental Agreement</title>
- <style>
- body{font-family:Arial;padding:30px;line-height:1.7;color:#172b45}
- h1{color:#1769c2}
- hr{margin:20px 0}
- .sign{display:flex;justify-content:space-between;margin-top:70px}
- </style>
- </head>
- <body>
- <h1>RENT-TOOLS – VIJAYAPURA</h1>
- <h2>Equipment Rental Agreement</h2>
- <p><b>Booking ID:</b> ${safe(b.id)}</p>
- <hr>
- <h3>Customer Details</h3>
- <p>Name: ${safe(b.name)}<br>
- Phone: ${safe(b.phone)}</p>
- <h3>Equipment Details</h3>
- <p>Equipment: ${safe(b.toolName)}<br>
- Tool ID: ${safe(b.toolId)}</p>
- <h3>Rental Details</h3>
- <p>Start date: ${safe(b.start)}<br>
- Duration: ${b.days} days<br>
- Rental charge: ₹${b.rental}<br>
- Security deposit: ₹${b.deposit}</p>
- <h3>Terms</h3>
- <ol>
- <li>Return the equipment and accessories on the agreed date.</li>
- <li>Use the equipment carefully and report any problems.</li>
- <li>Any damage or loss must be inspected and documented.</li>
- <li>Deposit deductions must be explained to the customer.</li>
- <li>Refunds will be processed after return inspection.</li>
- </ol>
- <p>This is a booking summary and starter agreement.
- Final rental terms should be agreed upon by both parties.</p>
- <div class="sign">
- <div>Owner Signature: ______________</div>
- <div>Customer Signature: ______________</div>
- </div>
- <p>Date: __________________</p>
- <button onclick="window.print()">Print Agreement</button>
- </body>
- </html>`);
-
- win.document.close();
-}
-
-function contactUs(){
- if(!WHATSAPP_NUMBER){
-  alert("Please configure your business WhatsApp number first.");
-  return;
- }
- window.open("https://wa.me/"+WHATSAPP_NUMBER,"_blank");
-}
-
-function safe(value){
- return String(value??"").replace(/[&<>"']/g,c=>({
-  "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
- })[c]);
-}
-
-function attr(value){
- return safe(value);
-}
-
-// Start the customer catalogue when the page loads.
-renderTools();
+function renderAdmin(){const b=data.bookings;const pending=b.filter(x=>x.status.toLowerCase()==="pending").length;const active=b.filter(x=>["approved","rented"].includes(x.status.toLowerCase())).length;const returned=b.filter(x=>x.status.toLowerCase()==="returned").length;document.getElementById("stats").innerHTML=`<div class="stat"><strong>${data.tools.length}</strong><span>Total tools</span></div><div class="stat"><strong>${pending}</strong><span>Pending requests</span></div><div class="stat"><strong>${active}</strong><span>Active rentals</span></div><div class="stat"><strong>${returned}</strong><span>Returned</span></div>`;adminTab(currentTab);}
+function adminTab(tab,button){currentTab=tab;document.querySelectorAll(".tab").forEach(x=>x.classList.remove("active"));if(button)button.classList.add("active");else document.querySelectorAll(".tab").forEach((x,i)=>{if(["bookings","inventory","returns"][i]===tab)x.classList.add("active")});const el=document.getElementById("adminContent");if(tab==="inventory")renderInventory(el);else if(tab==="returns")renderReturns(el);else renderBookings(el);}
+function renderBookings(el){el.innerHTML=`<div class="panel"><div class="section-title"><h3>Booking requests</h3><button class="btn outline" onclick="adminLogout()">Sign out</button></div><div class="table-wrap"><table><thead><tr><th>Customer</th><th>Tool</th><th>Rental</th><th>Deposit</th><th>Status</th><th>Actions</th></tr></thead><tbody>${data.bookings.map(b=>`<tr><td>${safe(b.name)}<br><small>${safe(b.phone)}</small></td><td>${safe(b.toolName)}<br><small>${safe(b.start)} · ${b.days} day(s)</small></td><td>₹${b.rental}</td><td>₹${b.deposit}<br><small>${safe(b.depositStatus)}</small></td><td><span class="status">${safe(b.status)}</span></td><td><div class="actions"><button class="btn secondary" onclick="approve('${safe(b.id)}')">Approve</button><button class="btn outline" onclick="deposit('${safe(b.id)}')">Deposit</button><button class="btn outline" onclick="agreement('${safe(b.id)}')">Agreement</button><button class="btn danger" onclick="cancelBooking('${safe(b.id)}')">Cancel</button></div></td></tr>`).join("")||"<tr><td colspan='6'>No bookings yet.</td></tr>"}</tbody></table></div></div>`;}
+async function updateBooking(id,patch){const {error}=await supabaseClient.from("bookings").update(patch).eq("id",id);if(error){alert("Update failed: "+error.message);return;}await loadAdminData();renderAdmin();}
+function approve(id){updateBooking(id,{status:"approved"})}
+async function deposit(id){const b=data.bookings.find(x=>String(x.id)===String(id));if(!b)return;const action=prompt("Enter deposit status: Collected / Refunded / Not collected",b.depositStatus);if(!["Collected","Refunded","Not collected"].includes(action))return;alert("Deposit status is not stored in the current database schema. Add a deposit_status column before using this feature.");}
+function cancelBooking(id){if(confirm("Cancel this booking request?"))updateBooking(id,{status:"cancelled"})}
+function renderInventory(el){el.innerHTML=`<div class="panel"><div class="section-title"><h3>Tool inventory</h3><button class="btn primary" onclick="editTool()">+ Add tool</button></div><div class="table-wrap"><table><thead><tr><th>Tool</th><th>Description</th><th>Per day</th><th>Deposit</th><th>Stock</th><th>Actions</th></tr></thead><tbody>${data.tools.map(x=>`<tr><td>${safe(x.name)}</td><td>${safe(x.description)}</td><td>₹${x.price}</td><td>₹${x.deposit}</td><td>${x.stock}</td><td><div class="actions"><button class="btn secondary" onclick="editTool('${safe(x.id)}')">Edit</button><button class="btn danger" onclick="deleteTool('${safe(x.id)}')">Deactivate</button></div></td></tr>`).join("")}</tbody></table></div></div>`;}
+function editTool(id){const x=data.tools.find(a=>String(a.id)===String(id))||{name:"",category:"General",price:0,deposit:0,stock:1,description:"",active:true};document.getElementById("modalContent").innerHTML=`<h2>${id?"Edit tool":"Add a tool"}</h2><form onsubmit="saveTool(event,'${id||""}')"><label>Tool name</label><input name="name" required maxlength="100" value="${attr(x.name)}"><label>Description / category</label><input name="description" maxlength="250" value="${attr(x.description)}"><div class="form-grid"><div><label>Daily rental (₹)</label><input name="price" type="number" min="0" step="0.01" required value="${x.price}"></div><div><label>Deposit (₹)</label><input name="deposit" type="number" min="0" step="0.01" required value="${x.deposit}"></div><div><label>Quantity</label><input name="stock" type="number" min="0" required value="${x.stock}"></div></div><button class="btn primary" style="width:100%">Save tool</button></form>`;openModal();}
+async function saveTool(e,id){e.preventDefault();const f=new FormData(e.target);const payload={name:String(f.get("name")).trim(),description:String(f.get("description")).trim(),price_per_day:Number(f.get("price")),deposit:Number(f.get("deposit")),stock:Number(f.get("stock")),active:true};const query=id?supabaseClient.from("equipment").update(payload).eq("id",id):supabaseClient.from("equipment").insert(payload);const {error}=await query;if(error){alert("Could not save equipment: "+error.message);return;}closeModal();await loadAdminData();renderAdmin();renderTools();}
+async function deleteTool(id){if(!confirm("Deactivate this tool in the public catalogue?"))return;const {error}=await supabaseClient.from("equipment").update({active:false}).eq("id",id);if(error){alert("Could not deactivate: "+error.message);return;}await loadAdminData();renderAdmin();renderTools();}
+function renderReturns(el){const list=data.bookings.filter(b=>["approved","rented","returned"].includes(b.status.toLowerCase()));el.innerHTML=`<div class="panel"><h3>Rental and return management</h3><div class="table-wrap"><table><thead><tr><th>Booking</th><th>Customer</th><th>Status</th><th>Action</th></tr></thead><tbody>${list.map(b=>`<tr><td>${safe(b.id)}<br>${safe(b.toolName)}</td><td>${safe(b.name)}</td><td>${safe(b.status)}</td><td><div class="actions"><button class="btn secondary" onclick="markRented('${safe(b.id)}')">Picked up</button><button class="btn primary" onclick="markReturned('${safe(b.id)}')">Returned</button></div></td></tr>`).join("")||"<tr><td colspan='4'>No active rentals.</td></tr>"}</tbody></table></div></div>`;}
+function markRented(id){updateBooking(id,{status:"rented"})}
+function markReturned(id){if(confirm("Confirm the equipment has been inspected and returned?"))updateBooking(id,{status:"returned"})}
+function agreement(id){const b=data.bookings.find(x=>String(x.id)===String(id));if(!b)return;const win=window.open("","_blank");if(!win){alert("Allow pop-ups to print the agreement.");return;}win.document.write(`<!DOCTYPE html><html><head><title>RENT-TOOLS Rental Agreement</title><style>body{font-family:Arial;padding:30px;line-height:1.7;color:#172b45}h1{color:#1769c2}.sign{display:flex;justify-content:space-between;margin-top:70px}</style></head><body><h1>RENT-TOOLS – VIJAYAPURA</h1><h2>Equipment Rental Agreement</h2><p><b>Booking ID:</b> ${safe(b.id)}</p><h3>Customer Details</h3><p>Name: ${safe(b.name)}<br>Phone: ${safe(b.phone)}</p><h3>Equipment Details</h3><p>Equipment: ${safe(b.toolName)}</p><h3>Rental Details</h3><p>Start date: ${safe(b.start)}<br>Duration: ${b.days} days<br>Estimated rental charge: ₹${b.rental}<br>Estimated security deposit: ₹${b.deposit}</p><h3>Terms</h3><ol><li>Return equipment and accessories on the agreed date.</li><li>Use equipment carefully and report problems.</li><li>Damage or loss must be inspected and documented.</li><li>Any deposit deduction must be explained to the customer.</li><li>Refunds are processed after return inspection.</li></ol><p>Starter agreement only. Have a responsible adult and local legal professional review terms before business use.</p><div class="sign"><div>Owner Signature: ______________</div><div>Customer Signature: ______________</div></div><p>Date: __________________</p><button onclick="window.print()">Print Agreement</button></body></html>`);win.document.close();}
+function contactUs(){if(!WHATSAPP_NUMBER){alert("Please configure your business WhatsApp number first.");return;}window.open("https://wa.me/"+WHATSAPP_NUMBER,"_blank");}
+function toggleLanguage(){language=language==="en"?"kn":"en";document.getElementById("langBtn").textContent=language==="en"?"ಕನ್ನಡ":"English";document.querySelectorAll("[data-en]").forEach(el=>{el.textContent=el.dataset[language]});renderTools();if(!document.getElementById("adminPage").classList.contains("hidden"))renderAdmin();}
+async function startApp(){try{await loadRemote();}catch(err){document.getElementById("toolGrid").innerHTML=`<div class="notice">Could not load equipment from the database: ${safe(err.message)}. Please check your Supabase connection and equipment table.</div>`;}}
+startApp();
+function t(en,kn){return language==="kn"?kn:en}
 </script>
 </body>
 </html>
