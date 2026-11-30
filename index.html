@@ -105,6 +105,8 @@ footer{text-align:center;color:var(--muted);padding:30px 15px}
   <div class="logo">RENT-TOOLS<small>VIJAYAPURA</small></div>
   <div class="nav-actions">
    <button class="btn outline" onclick="toggleLanguage()" id="langBtn">ಕನ್ನಡ</button>
+   <button class="btn secondary" onclick="showAccount()" id="accountBtn">Sign in</button>
+   <button class="btn outline hidden" onclick="showMyBookings()" id="myBookingsBtn">My bookings</button>
    <button class="btn primary" onclick="showAdmin()" data-en="Admin" data-kn="ಅಡ್ಮಿನ್">Admin</button>
   </div>
  </div>
@@ -184,6 +186,7 @@ let language="en";
 let currentTab="bookings";
 let data={tools:[],bookings:[]};
 let adminSession=null;
+let currentUser=null;
 
 function safe(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);}
 function attr(value){return safe(value)}
@@ -208,7 +211,73 @@ async function loadAdminData(){
 }
 function showCustomer(){document.getElementById("customerPage").classList.remove("hidden");document.getElementById("adminPage").classList.add("hidden");}
 async function showAdmin(){
- document.getElementById("modalContent").innerHTML=`<h2>Admin login</h2><form onsubmit="adminLogin(event)"><label>Admin email</label><input name="email" type="email" required autocomplete="username"><label>Password</label><input name="password" type="password" required autocomplete="current-password"><button class="btn primary" style="width:100%">Sign in</button></form><p class="muted">Use the admin account created in Supabase Authentication.</p>`;
+ document.getElementById("modalContent").innerHTML=`<h2>Admin login</h2><form onsubmit="adminLogin(event)"><label>Admin email</label><input name="email" type="email" required autocomplete="username"><label>Password</label><input name="password" type="password" required autocomplete="current-password"><button class="btn primary" style="width:100%">Sign in as admin</button></form><p class="muted">Only an account assigned the RENT-TOOLS admin role can open the dashboard. Customer accounts cannot access admin controls.</p>`;
+ openModal();
+}
+function showAccount(){
+ if(currentUser){
+  document.getElementById("modalContent").innerHTML=`<h2>Your account</h2><p>Signed in as <b>${safe(currentUser.email||"")}</b></p><p class="muted">Your booking requests are linked to this account.</p><button class="btn secondary" style="width:100%" onclick="showMyBookings()">My bookings</button><button class="btn outline" style="width:100%;margin-top:9px" onclick="customerLogout()">Sign out</button>`;
+  openModal();
+  return;
+ }
+ renderAccountForm("login");
+}
+function renderAccountForm(mode){
+ const signup=mode==="signup";
+ document.getElementById("modalContent").innerHTML=`<h2>${signup?"Create customer account":"Customer sign in"}</h2>
+ <form onsubmit="${signup?"customerSignup(event)":"customerLogin(event)"}">
+ <label>Email address</label><input name="email" type="email" required autocomplete="email" maxlength="254">
+ <label>Password</label><input name="password" type="password" required minlength="8" autocomplete="${signup?"new-password":"current-password"}">
+ <button class="btn primary" style="width:100%">${signup?"Create account":"Sign in"}</button>
+ </form>
+ <p class="muted">${signup?"Use at least 8 characters. You may need to confirm your email before signing in.":"Sign in with the customer account you registered."}</p>
+ <button class="btn outline" style="width:100%" onclick="renderAccountForm('${signup?"login":"signup"}')">${signup?"Already have an account? Sign in":"New customer? Create an account"}</button>`;
+ openModal();
+}
+async function customerSignup(e){
+ e.preventDefault();
+ const f=new FormData(e.target),email=String(f.get("email")).trim(),password=String(f.get("password"));
+ const {data:result,error}=await supabaseClient.auth.signUp({email,password});
+ if(error){alert("Registration failed: "+error.message);return;}
+ if(result.session){
+  currentUser=result.user;updateAccountButtons();closeModal();
+  alert("Customer account created successfully. You can now submit booking requests.");
+ }else{
+  alert("Registration submitted. Check your email for the confirmation link, then return and sign in.");
+  renderAccountForm("login");
+ }
+}
+async function customerLogin(e){
+ e.preventDefault();
+ const f=new FormData(e.target);
+ const {data:result,error}=await supabaseClient.auth.signInWithPassword({email:String(f.get("email")).trim(),password:String(f.get("password"))});
+ if(error){alert("Customer sign in failed: "+error.message);return;}
+ if(result.user?.app_metadata?.role==="rent_tools_admin"){
+  await supabaseClient.auth.signOut();
+  currentUser=null;updateAccountButtons();
+  alert("This is an administrator account. Please use the separate Admin button.");
+  return;
+ }
+ currentUser=result.user;updateAccountButtons();closeModal();
+ alert("Signed in successfully. You can now submit booking requests.");
+}
+async function customerLogout(){
+ await supabaseClient.auth.signOut();
+ currentUser=null;adminSession=null;updateAccountButtons();closeModal();showCustomer();
+}
+function updateAccountButtons(){
+ const accountBtn=document.getElementById("accountBtn");
+ const bookingsBtn=document.getElementById("myBookingsBtn");
+ if(accountBtn)accountBtn.textContent=currentUser?"Account":"Sign in";
+ if(bookingsBtn)bookingsBtn.classList.toggle("hidden",!currentUser);
+}
+async function showMyBookings(){
+ if(!currentUser){renderAccountForm("login");return;}
+ const {data:rows,error}=await supabaseClient.from("bookings").select("id, customer_name, start_date, end_date, total_amount, deposit_amount, status, equipment(name)").eq("user_id",currentUser.id).order("created_at",{ascending:false});
+ if(error){alert("Could not load your bookings: "+error.message);return;}
+ document.getElementById("modalContent").innerHTML=`<h2>My bookings</h2><p class="muted">Only booking requests linked to your signed-in account are shown here.</p>
+ <div class="table-wrap"><table><thead><tr><th>Equipment</th><th>Dates</th><th>Estimated total</th><th>Status</th></tr></thead><tbody>${(rows||[]).map(b=>`<tr><td>${safe(b.equipment?.name||"Equipment")}</td><td>${safe(b.start_date)} to ${safe(b.end_date)}</td><td>₹${Number(b.total_amount||0)}</td><td>${safe(b.status||"pending")}</td></tr>`).join("")||"<tr><td colspan='4'>No booking requests yet.</td></tr>"}</tbody></table></div>
+ <button class="btn outline" style="width:100%;margin-top:12px" onclick="showAccount()">Back to account</button>`;
  openModal();
 }
 async function adminLogin(e){
@@ -234,11 +303,12 @@ function openBooking(id){
 }
 async function submitBooking(e,id){
  e.preventDefault();const f=new FormData(e.target);const x=data.tools.find(a=>String(a.id)===String(id));if(!x)return;
+ if(!currentUser){closeModal();renderAccountForm("login");alert("Please create a customer account or sign in before booking.");return;}
  const start=String(f.get("start")),end=String(f.get("end")),quantity=Number(f.get("quantity"));
  if(end<start||start<today()||!Number.isInteger(quantity)||quantity<1||quantity>x.stock){alert("Please check the dates and quantity.");return;}
  const days=dateDays(start,end);
  // Amounts are estimates from the public page. Admin must verify availability and charges before approval.
- const payload={equipment_id:x.id,customer_name:String(f.get("name")).trim(),phone:String(f.get("phone")).trim(),quantity,start_date:start,end_date:end,total_amount:days*quantity*x.price,deposit_amount:quantity*x.deposit,status:"pending",notes:String(f.get("notes")||"").trim()};
+ const payload={user_id:currentUser.id,equipment_id:x.id,customer_name:String(f.get("name")).trim(),phone:String(f.get("phone")).trim(),quantity,start_date:start,end_date:end,total_amount:days*quantity*x.price,deposit_amount:quantity*x.deposit,status:"pending",notes:String(f.get("notes")||"").trim()};
  const {error}=await supabaseClient.from("bookings").insert(payload);
  if(error){alert("Could not submit request: "+error.message);return;}
  closeModal();alert("Booking request submitted. The team must confirm availability and final charges.");
@@ -262,7 +332,17 @@ function markReturned(id){if(confirm("Confirm the equipment has been inspected a
 function agreement(id){const b=data.bookings.find(x=>String(x.id)===String(id));if(!b)return;const win=window.open("","_blank");if(!win){alert("Allow pop-ups to print the agreement.");return;}win.document.write(`<!DOCTYPE html><html><head><title>RENT-TOOLS Rental Agreement</title><style>body{font-family:Arial;padding:30px;line-height:1.7;color:#172b45}h1{color:#1769c2}.sign{display:flex;justify-content:space-between;margin-top:70px}</style></head><body><h1>RENT-TOOLS – VIJAYAPURA</h1><h2>Equipment Rental Agreement</h2><p><b>Booking ID:</b> ${safe(b.id)}</p><h3>Customer Details</h3><p>Name: ${safe(b.name)}<br>Phone: ${safe(b.phone)}</p><h3>Equipment Details</h3><p>Equipment: ${safe(b.toolName)}</p><h3>Rental Details</h3><p>Start date: ${safe(b.start)}<br>Duration: ${b.days} days<br>Estimated rental charge: ₹${b.rental}<br>Estimated security deposit: ₹${b.deposit}</p><h3>Terms</h3><ol><li>Return equipment and accessories on the agreed date.</li><li>Use equipment carefully and report problems.</li><li>Damage or loss must be inspected and documented.</li><li>Any deposit deduction must be explained to the customer.</li><li>Refunds are processed after return inspection.</li></ol><p>Starter agreement only. Have a responsible adult and local legal professional review terms before business use.</p><div class="sign"><div>Owner Signature: ______________</div><div>Customer Signature: ______________</div></div><p>Date: __________________</p><button onclick="window.print()">Print Agreement</button></body></html>`);win.document.close();}
 function contactUs(){if(!WHATSAPP_NUMBER){alert("Please configure your business WhatsApp number first.");return;}window.open("https://wa.me/"+WHATSAPP_NUMBER,"_blank");}
 function toggleLanguage(){language=language==="en"?"kn":"en";document.getElementById("langBtn").textContent=language==="en"?"ಕನ್ನಡ":"English";document.querySelectorAll("[data-en]").forEach(el=>{el.textContent=el.dataset[language]});renderTools();if(!document.getElementById("adminPage").classList.contains("hidden"))renderAdmin();}
-async function startApp(){try{await loadRemote();}catch(err){document.getElementById("toolGrid").innerHTML=`<div class="notice">Could not load equipment from the database: ${safe(err.message)}. Please check your Supabase connection and equipment table.</div>`;}}
+async function startApp(){
+ const {data:sessionData}=await supabaseClient.auth.getSession();
+ currentUser=sessionData.session?.user||null;
+ updateAccountButtons();
+ supabaseClient.auth.onAuthStateChange((_event,session)=>{
+  currentUser=session?.user||null;
+  updateAccountButtons();
+ });
+ try{await loadRemote();}
+ catch(err){document.getElementById("toolGrid").innerHTML=`<div class="notice">Could not load equipment from the database: ${safe(err.message)}. Please check your Supabase connection and equipment table.</div>`;}
+}
 startApp();
 function t(en,kn){return language==="kn"?kn:en}
 </script>
