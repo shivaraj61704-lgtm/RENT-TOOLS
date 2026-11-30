@@ -1,4 +1,4 @@
-
+ 
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -198,11 +198,29 @@ function initialData(){
  };
 }
 function loadData(){
- try{return JSON.parse(localStorage.getItem(KEY))||initialData()}
- catch(e){return initialData()}
+ const defaults=initialData();
+ try{
+  const saved=localStorage.getItem(KEY);
+  if(!saved)return defaults;
+  const parsed=JSON.parse(saved);
+  if(!parsed||!Array.isArray(parsed.tools)||!Array.isArray(parsed.bookings))return defaults;
+  if(parsed.tools.length===0)parsed.tools=defaults.tools;
+  parsed.tools=parsed.tools.map(tool=>({...tool,active:tool.active!==false}));
+  return parsed;
+ }catch(error){
+  console.warn("Could not load saved RENT-TOOLS data:",error);
+  return defaults;
+ }
 }
 function save(){
- localStorage.setItem(KEY,JSON.stringify(data));
+ try{
+  localStorage.setItem(KEY,JSON.stringify(data));
+  return true;
+ }catch(error){
+  console.error("Could not save RENT-TOOLS data:",error);
+  alert("This browser could not save the changes. Check browser storage settings.");
+  return false;
+ }
 }
 function t(en,kn){return language==="kn"?kn:en}
 function toggleLanguage(){
@@ -329,6 +347,7 @@ function approve(id){
 }
 function deposit(id){
  const b=data.bookings.find(x=>x.id===id);
+ if(!b)return;
  const action=prompt("Enter deposit status: Collected / Refunded / Not collected",b.depositStatus);
  if(["Collected","Refunded","Not collected"].includes(action)){
   b.depositStatus=action;save();renderAdmin()
@@ -491,3 +510,6 @@ function attr(value){
 
 // Start the customer catalogue when the page loads.
 renderTools();
+</script>
+</body>
+</html>
