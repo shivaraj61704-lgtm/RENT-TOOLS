@@ -411,20 +411,83 @@ function markReturned(id){
  b.status="Returned";b.returnedAt=new Date().toISOString();
  save();renderAdmin();
 }
+
 function agreement(id){
  const b=data.bookings.find(x=>x.id===id);
- const x=data.tools.find(x=>x.id===b.toolId);
+ if(!b)return;
+
  const win=window.open("","_blank");
- if(!win){alert("Allow pop-ups to print the agreement.");return}
- win.document.write(`<!DOCTYPE html><html><head><title>Rental Agreement</title>
- <style>body{font-family:Arial;padding:30px;line-height:1.7}
- h1{color:#1769c2}hr{margin:20px 0}</style></head><body>
- <h1>RENT-TOOLS – VIJAYAPURA</h1><h2>Equipment Rental Agreement</h2>
- <p>Booking ID: ${safe(b.id)}</p><hr>
- <h3>Customer</h3><p>Name: ${safe(b.name)}<br>Phone: ${safe(b.phone)}</p>
- <h3>Equipment</h3><p>${safe(b.toolName)}<br>Tool ID: ${safe(b.toolId)}</p>
- <h3>Rental details</h3><p>Start date: ${safe(b.start)}<br>Duration: ${b.days} days<br>
- Rental charge: ₹${b.rental}<br>Security deposit: ₹${b.deposit}</p>
- <p>Return the equipment and all accessories on the agreed date.
- Report any damage promptly. Deposit deductions must be explained and documented.
- This is a booking summary; review and co
+ if(!win){
+  alert("Allow pop-ups to print the agreement.");
+  return;
+ }
+
+ win.document.write(`<!DOCTYPE html>
+ <html>
+ <head>
+ <title>RENT-TOOLS Rental Agreement</title>
+ <style>
+ body{font-family:Arial;padding:30px;line-height:1.7;color:#172b45}
+ h1{color:#1769c2}
+ hr{margin:20px 0}
+ .sign{display:flex;justify-content:space-between;margin-top:70px}
+ </style>
+ </head>
+ <body>
+ <h1>RENT-TOOLS – VIJAYAPURA</h1>
+ <h2>Equipment Rental Agreement</h2>
+ <p><b>Booking ID:</b> ${safe(b.id)}</p>
+ <hr>
+ <h3>Customer Details</h3>
+ <p>Name: ${safe(b.name)}<br>
+ Phone: ${safe(b.phone)}</p>
+ <h3>Equipment Details</h3>
+ <p>Equipment: ${safe(b.toolName)}<br>
+ Tool ID: ${safe(b.toolId)}</p>
+ <h3>Rental Details</h3>
+ <p>Start date: ${safe(b.start)}<br>
+ Duration: ${b.days} days<br>
+ Rental charge: ₹${b.rental}<br>
+ Security deposit: ₹${b.deposit}</p>
+ <h3>Terms</h3>
+ <ol>
+ <li>Return the equipment and accessories on the agreed date.</li>
+ <li>Use the equipment carefully and report any problems.</li>
+ <li>Any damage or loss must be inspected and documented.</li>
+ <li>Deposit deductions must be explained to the customer.</li>
+ <li>Refunds will be processed after return inspection.</li>
+ </ol>
+ <p>This is a booking summary and starter agreement.
+ Final rental terms should be agreed upon by both parties.</p>
+ <div class="sign">
+ <div>Owner Signature: ______________</div>
+ <div>Customer Signature: ______________</div>
+ </div>
+ <p>Date: __________________</p>
+ <button onclick="window.print()">Print Agreement</button>
+ </body>
+ </html>`);
+
+ win.document.close();
+}
+
+function contactUs(){
+ if(!WHATSAPP_NUMBER){
+  alert("Please configure your business WhatsApp number first.");
+  return;
+ }
+ window.open("https://wa.me/"+WHATSAPP_NUMBER,"_blank");
+}
+
+function safe(value){
+ return String(value??"").replace(/[&<>"']/g,c=>({
+  "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+ })[c]);
+}
+
+function attr(value){
+ return safe(value);
+}
+
+// Start the customer catalogue when the page loads.
+renderTools();
